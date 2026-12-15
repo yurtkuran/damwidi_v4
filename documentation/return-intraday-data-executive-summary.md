@@ -1,6 +1,6 @@
 # Executive Summary — `returnIntraDayData` Decomposition and Migration
 
-> Living migration document. Last updated: 2026-10-31. Update this summary after each implementation phase, behavior decision, and production validation milestone.
+> Living migration document. Last updated: 2026-12-15. Update this summary after each implementation phase, behavior decision, and production validation milestone.
 
 ## Decision
 
@@ -20,13 +20,9 @@ The endpoint is also expensive. A representative response was approximately 36 K
 | Position-performance endpoint | Deployed and production validated; Allocation consumer migrated | The member-only lazy endpoint exactly matched live PHP for AMZN and split-adjusted XLK. Allocation now uses the per-symbol React cache/consumer; Dashboard remains on eager legacy performance data. |
 | Allocation endpoint and React migration | Complete, deployed, and production validated | The focused member endpoint, numeric domain response, Allocation React migration, and lazy purchase loading were merged through PR #73. Production visible values, row order, fund totals, data quality, and expanded-position results match PHP. |
 | Dashboard endpoint and React migration | Complete, merged, deployed, and rendered-smoke validated | PR #74 deployed the focused authenticated endpoint, role-aware projection, shared initial index quotes, React migration, and lazy position performance. The deployed asset matches the validated local build and contains no legacy intraday call. |
-| Legacy proxy retirement | Production observation in progress | The temporary proxy instrumentation is deployed. The proxy remains until the known baseline event is confirmed and an agreed no-traffic observation/log audit is complete. |
+| Legacy proxy retirement | Complete | The 2026-11-01 to 2026-12-15 log audit found no proxy traffic after the baseline event. The Node proxy route and the PHP parity scripts were removed on `feature/remove-legacy-intraday-proxy`. |
 
-Production now has one active Node-to-PHP path for this functionality:
-
-- `/api/damwidi/intraDayData` proxies the complete legacy response.
-
-The deployed DAM branch of `/api/marketData/quote/:symbol` no longer calls `returnIntraDayData`.
+Production no longer has any Node-to-PHP path for this functionality. The `/api/damwidi/intraDayData` proxy has been removed, and the deployed DAM branch of `/api/marketData/quote/:symbol` no longer calls `returnIntraDayData`.
 
 ## Relevant Branch Review
 
@@ -49,7 +45,7 @@ The original local branch contained no unique committed changes and was deleted 
 
 ## Front-End Usage
 
-The deployed React application has no remaining direct consumer of `/api/damwidi/intraDayData`. Dashboard uses `/api/damwidi/dashboardData`, Allocation uses `/api/damwidi/allocationData`, and `/api/marketData/quote/DAM` no longer depends on the legacy response. The PHP-backed Node route remains available only during the final authenticated validation and caller-observation gate.
+The deployed React application has no remaining direct consumer of `/api/damwidi/intraDayData`. Dashboard uses `/api/damwidi/dashboardData`, Allocation uses `/api/damwidi/allocationData`, and `/api/marketData/quote/DAM` no longer depends on the legacy response. The PHP-backed Node route was removed after the caller-observation gate passed.
 
 - Dashboard now receives only market movers, allocation summary rows, a role-appropriate holdings projection, data quality, the DAM fund quote, and initial DAM/SPY/QQQ/DIA quotes. Its four `IndexCard` components use those initial quotes instead of making separate startup requests, and expanded member positions use the lazy position-performance endpoint.
 - Allocation now receives only its allocation rows and fund summary from `/api/damwidi/allocationData`; purchase performance is requested by symbol when a row is first expanded. It no longer fetches the heatmap, portfolio table, raw quote universe, market status, diagnostics, or eager performance for every open position.
@@ -136,6 +132,10 @@ Remove the Node PHP proxy only after all known consumers have migrated, authenti
 The temporary instrumentation from `feature/retire-return-intraday-data` is merged and deployed, but no proxy code has been removed. Repository and deployed-bundle audits found no active React caller, and the authenticated production-host network trace made zero requests to the proxy. Intentional parity scripts still call PHP directly, and the legacy PHP `buildAllocationTable()` helper contains an internal direct call even though no repository caller of that helper is known. The deployed `[legacyIntradayProxy]` console event contains only timestamp and role flags so the observation window can identify authenticated proxy traffic without logging tokens, user IDs, IP addresses, or response data.
 
 A deliberate authenticated baseline request was made on 2026-11-01 from `11:41:39.832Z` through `11:41:42.372Z` (`06:41:39` through `06:41:42` EST). It returned HTTP 200 with a 28,672-byte response. The matching `[legacyIntradayProxy]` event was confirmed in the DigitalOcean logs, proving that the deployed instrumentation works; that event is classified as the instrumentation test rather than real caller traffic. The clean observation window begins after `11:41:42.372Z`. DigitalOcean log access is not configured in the development environment, so subsequent traffic review must be performed in the DigitalOcean deployment logs before removal.
+
+The observation window was audited on 2026-12-15 in the DigitalOcean logs. The `damwidi-v4` container (created 2026-11-01 `11:52:11Z`, restarted in place 2026-11-25) logged zero `[legacyIntradayProxy]` events. The nginx access log contained 24 `/api/damwidi/intraDayData` requests; the last was the baseline request at `11:41:42Z`, and every earlier request came from the pre-migration Dashboard and Allocation pages on 2026-10-30 and 2026-10-31. nginx also logged zero direct `returnIntraDayData` requests. The proxy targeted `www.damwidi.com` (the legacy HostGator host), not the DigitalOcean PHP deployment.
+
+The Node proxy route and the three PHP parity scripts (`testDashboardData.js`, `testAllocationData.js`, `testPositionPerformance.js`) were then removed on `feature/remove-legacy-intraday-proxy`. In the PHP repository, the `returnIntraDayData` dispatcher case and the `damwidiIntraDay.php` include are being removed separately; the `php/damwidiIntraDay.php` source file is intentionally retained. Phase 6 is complete.
 
 ## Validation Gates
 
